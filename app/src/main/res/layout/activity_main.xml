@@ -162,7 +162,7 @@
                     android:layout_marginTop="8dp"
                     android:textColor="?attr/colorOnSurfaceVariant"
                     android:textSize="14sp"
-                    tools:text="Invalid config file. Set config file correctly; if required help, go to https://github.com/RohitSingh-04/mux-pilot/docs/config-json-setup.md" />
+                    tools:text="Invalid config file. Set config file correctly; if required help, go to https://github.com/RohitSingh-04/mux-pilot/blob/main/docs/config-yaml-setup.md" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnViewConfigHelp"

@@ -11,14 +11,15 @@ import org.yaml.snakeyaml.Yaml;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 public class ConfigManager {
 
     private static final String TAG = "ConfigManager";
 
-    public static final String CONFIG_HELP_URL = "https://github.com/RohitSingh-04/mux-pilot/docs/config-yaml-setup.md";
-    public static final String INVALID_CONFIG_MESSAGE = "Invalid config file. Set config file correctly; if required help, go to https://github.com/RohitSingh-04/mux-pilot/docs/config-yaml-setup.md";
+    public static final String CONFIG_HELP_URL = "https://github.com/RohitSingh-04/mux-pilot/blob/main/docs/config-yaml-setup.md";
+    public static final String INVALID_CONFIG_MESSAGE = "Invalid config file. Set config file correctly; if required help, go to https://github.com/RohitSingh-04/mux-pilot/blob/main/docs/config-yaml-setup.md";
 
     public static final String INITIAL_YAML_HEADER =
             "# ==============================================================================\n" +
@@ -66,8 +67,7 @@ public class ConfigManager {
 
     public static boolean initializeTermuxUtilsDirectory(String termuxUid) {
         String uidGroup = (termuxUid != null && !termuxUid.isEmpty()) ? termuxUid + ":" + termuxUid : "";
-        String initialYamlContent = INITIAL_YAML_HEADER;
-        String escapedYaml = initialYamlContent.replace("'", "'\\''");
+        String escapedYaml = INITIAL_YAML_HEADER.replace("'", "'\\''");
 
         StringBuilder sb = new StringBuilder();
         sb.append("mkdir -p \"").append(ShellUtils.TERMUX_UTILS_PATH).append("\"");
@@ -88,56 +88,38 @@ public class ConfigManager {
         }
         String trimmed = yamlContent.trim();
         if (trimmed.isEmpty()) {
-            return new ParseResult(false, INVALID_CONFIG_MESSAGE, new ArrayList<>());
+            return new ParseResult(true, null, new ArrayList<>());
         }
 
         try {
             Yaml yaml = new Yaml();
-            Object loaded = yaml.load(yamlContent);
-            if (loaded == null) {
-                return new ParseResult(true, null, new ArrayList<>());
-            }
-            if (!(loaded instanceof List)) {
-                return new ParseResult(false, INVALID_CONFIG_MESSAGE, new ArrayList<>());
-            }
-
-            List<?> list = (List<?>) loaded;
+            Iterable<Object> loadedDocuments = yaml.loadAll(yamlContent);
             List<ScriptItem> items = new ArrayList<>();
 
-            for (Object itemObj : list) {
-                if (!(itemObj instanceof Map)) {
+            for (Object doc : loadedDocuments) {
+                if (doc == null) continue;
+
+                if (doc instanceof List) {
+                    List<?> list = (List<?>) doc;
+                    for (Object itemObj : list) {
+                        ScriptItem scriptItem = parseSingleMapObject(itemObj);
+                        if (scriptItem != null) {
+                            items.add(scriptItem);
+                        }
+                    }
+                } else if (doc instanceof Map) {
+                    ScriptItem scriptItem = parseSingleMapObject(doc);
+                    if (scriptItem != null) {
+                        items.add(scriptItem);
+                    }
+                }
+            }
+
+            if (items.isEmpty()) {
+                String contentWithoutComments = yamlContent.replaceAll("(?m)^\\s*#.*$", "").trim();
+                if (!contentWithoutComments.isEmpty() && !contentWithoutComments.equals("[]")) {
                     return new ParseResult(false, INVALID_CONFIG_MESSAGE, new ArrayList<>());
                 }
-                Map<?, ?> map = (Map<?, ?>) itemObj;
-                if (!map.containsKey("utility name") || !map.containsKey("script") ||
-                        !map.containsKey("boot_persistent") || !map.containsKey("logs")) {
-                    return new ParseResult(false, INVALID_CONFIG_MESSAGE, new ArrayList<>());
-                }
-
-                Object utilityObj = map.get("utility name");
-                Object scriptObj = map.get("script");
-                Object bootObj = map.get("boot_persistent");
-                Object logsObj = map.get("logs");
-
-                if (utilityObj == null || scriptObj == null || bootObj == null || logsObj == null) {
-                    return new ParseResult(false, INVALID_CONFIG_MESSAGE, new ArrayList<>());
-                }
-
-                String utilityName = String.valueOf(utilityObj).trim();
-                String scriptName = String.valueOf(scriptObj).trim();
-                boolean bootPersistent;
-                if (bootObj instanceof Boolean) {
-                    bootPersistent = (Boolean) bootObj;
-                } else {
-                    bootPersistent = Boolean.parseBoolean(String.valueOf(bootObj).trim());
-                }
-                String logs = String.valueOf(logsObj).trim();
-
-                if (utilityName.isEmpty() || scriptName.isEmpty()) {
-                    return new ParseResult(false, INVALID_CONFIG_MESSAGE, new ArrayList<>());
-                }
-
-                items.add(new ScriptItem(utilityName, scriptName, bootPersistent, logs));
             }
 
             return new ParseResult(true, null, items);
@@ -145,6 +127,49 @@ public class ConfigManager {
             Log.e(TAG, "YAML parsing failed", e);
             return new ParseResult(false, INVALID_CONFIG_MESSAGE, new ArrayList<>());
         }
+    }
+
+    private static ScriptItem parseSingleMapObject(Object itemObj) {
+        if (!(itemObj instanceof Map)) return null;
+        Map<?, ?> map = (Map<?, ?>) itemObj;
+
+        String utilityName = null;
+        String scriptName = null;
+        Boolean bootPersistent = null;
+        String logs = null;
+
+        for (Map.Entry<?, ?> entry : map.entrySet()) {
+            if (entry.getKey() == null) continue;
+            String keyStr = String.valueOf(entry.getKey()).trim().toLowerCase(Locale.US).replace(" ", "").replace("_", "");
+            Object val = entry.getValue();
+
+            if (keyStr.contains("utility")) {
+                utilityName = val != null ? String.valueOf(val).trim() : "";
+            } else if (keyStr.contains("script")) {
+                scriptName = val != null ? String.valueOf(val).trim() : "";
+            } else if (keyStr.contains("boot") || keyStr.contains("persistent")) {
+                if (val instanceof Boolean) {
+                    bootPersistent = (Boolean) val;
+                } else if (val != null) {
+                    bootPersistent = Boolean.parseBoolean(String.valueOf(val).trim());
+                }
+            } else if (keyStr.contains("log")) {
+                logs = val != null ? String.valueOf(val).trim() : "";
+            }
+        }
+
+        if (utilityName == null || scriptName == null || utilityName.isEmpty() || scriptName.isEmpty()) {
+            return null;
+        }
+
+        if (bootPersistent == null) {
+            bootPersistent = false;
+        }
+        if (logs == null) {
+            logs = "/data/data/com.termux/files/home/logs/" + utilityName.toLowerCase(Locale.US) + ".log";
+        }
+
+        return new ScriptItem(utilityName, scriptName, bootPersistent, logs);
     }
 
     public static ParseResult readAndValidateConfig() {
@@ -176,10 +201,15 @@ public class ConfigManager {
         if (items == null) return validItems;
 
         for (ScriptItem item : items) {
-            boolean dirExists = ShellUtils.checkDirectoryExists(item.getResolvedUtilityDirPath());
-            boolean scriptExists = ShellUtils.checkFileExists(item.getResolvedScriptPath());
+            boolean dirExists = ShellUtils.checkDirectoryExists(item.getResolvedUtilityDirPath()) ||
+                    ShellUtils.checkDirectoryExists("/data/user/0/com.termux/files/home/termux-utils/" + item.getUtilityName());
+            boolean scriptExists = ShellUtils.checkFileExists(item.getResolvedScriptPath()) ||
+                    ShellUtils.checkFileExists("/data/user/0/com.termux/files/home/termux-utils/" + item.getUtilityName() + "/" + item.getScriptName());
+
             if (dirExists && scriptExists) {
                 validItems.add(item);
+            } else {
+                Log.w(TAG, "filterValidEntries: Skipping item '" + item.getUtilityName() + "/" + item.getScriptName() + "' because dirExists=" + dirExists + ", scriptExists=" + scriptExists);
             }
         }
         return validItems;
@@ -228,8 +258,8 @@ public class ConfigManager {
 
         List<ScriptItem> items = readResult.items;
         for (ScriptItem item : items) {
-            if (targetItem.getUtilityName().equals(item.getUtilityName()) &&
-                    targetItem.getScriptName().equals(item.getScriptName())) {
+            if (targetItem.getUtilityName().equalsIgnoreCase(item.getUtilityName()) &&
+                    targetItem.getScriptName().equalsIgnoreCase(item.getScriptName())) {
                 item.setBootPersistent(newBootPersistent);
             }
         }
@@ -248,8 +278,8 @@ public class ConfigManager {
         List<ScriptItem> items = readResult.items;
         List<ScriptItem> updatedList = new ArrayList<>();
         for (ScriptItem item : items) {
-            if (oldItem.getUtilityName().equals(item.getUtilityName()) &&
-                    oldItem.getScriptName().equals(item.getScriptName())) {
+            if (oldItem.getUtilityName().equalsIgnoreCase(item.getUtilityName()) &&
+                    oldItem.getScriptName().equalsIgnoreCase(item.getScriptName())) {
                 updatedList.add(newItem);
             } else {
                 updatedList.add(item);
@@ -273,8 +303,8 @@ public class ConfigManager {
         List<ScriptItem> items = readResult.items;
         List<ScriptItem> updatedList = new ArrayList<>();
         for (ScriptItem i : items) {
-            if (!(item.getUtilityName().equals(i.getUtilityName()) &&
-                    item.getScriptName().equals(i.getScriptName()))) {
+            if (!(item.getUtilityName().equalsIgnoreCase(i.getUtilityName()) &&
+                    item.getScriptName().equalsIgnoreCase(i.getScriptName()))) {
                 updatedList.add(i);
             }
         }

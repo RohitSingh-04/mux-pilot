@@ -43,6 +43,31 @@ public class ConfigManagerTest {
     }
 
     @Test
+    public void testParseMultipleAppsFlexibleKeys() {
+        String multiYaml = "- utility_name: \"App1\"\n" +
+                "  script_name: \"script1.sh\"\n" +
+                "  bootPersistent: true\n" +
+                "  logPath: \"/data/data/com.termux/files/home/logs/app1.log\"\n" +
+                "- utility: \"App2\"\n" +
+                "  script: \"script2.sh\"\n" +
+                "  on_boot: false\n" +
+                "  logs: \"/data/data/com.termux/files/home/logs/app2.log\"\n" +
+                "- utility: \"App3\"\n" +
+                "  script: \"script3.sh\"\n" +
+                "  boot: true\n" +
+                "  log: \"/data/data/com.termux/files/home/logs/app3.log\"\n";
+
+        ConfigManager.ParseResult result = ConfigManager.parseConfigYaml(multiYaml);
+        assertTrue(result.isValidFormat);
+        assertNotNull(result.items);
+        assertEquals(3, result.items.size());
+
+        assertEquals("App1", result.items.get(0).getUtilityName());
+        assertEquals("App2", result.items.get(1).getUtilityName());
+        assertEquals("App3", result.items.get(2).getUtilityName());
+    }
+
+    @Test
     public void testParseCommentsOnlyYaml() {
         String commentsOnly = ConfigManager.INITIAL_YAML_HEADER;
         ConfigManager.ParseResult result = ConfigManager.parseConfigYaml(commentsOnly);
@@ -62,16 +87,8 @@ public class ConfigManagerTest {
 
     @Test
     public void testParseInvalidYamlFormat() {
-        String invalidYaml = "utility name: \"App1\""; // Map instead of List
+        String invalidYaml = "utility name: \"App1\""; // Map without script or list wrapper
         ConfigManager.ParseResult result = ConfigManager.parseConfigYaml(invalidYaml);
-        assertFalse(result.isValidFormat);
-        assertEquals(ConfigManager.INVALID_CONFIG_MESSAGE, result.errorMessage);
-    }
-
-    @Test
-    public void testParseMissingKeysYaml() {
-        String missingKeysYaml = "- utility name: \"App1\"\n  script: \"script.sh\"\n";
-        ConfigManager.ParseResult result = ConfigManager.parseConfigYaml(missingKeysYaml);
         assertFalse(result.isValidFormat);
         assertEquals(ConfigManager.INVALID_CONFIG_MESSAGE, result.errorMessage);
     }
