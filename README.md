@@ -119,4 +119,4 @@ To build the APK from source using Gradle:
 
 ## 📜 License
 
-Distributed under the MIT License.
+Distributed under the [MIT License](LICENSE).
